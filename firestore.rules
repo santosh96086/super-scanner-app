@@ -1,0 +1,377 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HELPERS ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // Encodes an email safely as a Firestore document ID matching Kotlin EmailKey.encode()
+    // Note: CEL String.replace() uses RE2 regex, so '.' must be escaped as '\\.'!
+    function emailKeyOf(email) {
+      return email.lower().replace('@', '_at_').replace('\\.', '_dot_');
+    }
+
+    function hasVerifiedEmail() {
+      return isSignedIn() &&
+             ('email_verified' in request.auth.token) &&
+             request.auth.token.email_verified == true &&
+             ('email' in request.auth.token) &&
+             request.auth.token.email is string;
+    }
+
+    // Cryptographically verified Owner Super Admin (NEVER trusts client-supplied role/email fields)
+    function isVerifiedOwner() {
+      return hasVerifiedEmail() &&
+             request.auth.token.email.lower() == 'santosh96086@gmail.com';
+    }
+
+    function hasActiveAdminGrant() {
+      return hasVerifiedEmail() &&
+             exists(/databases/$(database)/documents/admin_grants/$(emailKeyOf(request.auth.token.email))) &&
+             get(/databases/$(database)/documents/admin_grants/$(emailKeyOf(request.auth.token.email))).data.active == true;
+    }
+
+    function isSuperAdmin() {
+      return isVerifiedOwner() || (
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['OWNER_ADMIN', 'SUPER_ADMIN'] &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.blocked == false
+      );
+    }
+
+    // --- VALIDATION BLUEPRINTS ---
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+             data.role in ['OWNER_ADMIN', 'SUPER_ADMIN', 'CLIENT'] &&
+             data.blocked is bool &&
+             data.storageUsedBytes is int && data.storageUsedBytes >= 0 &&
+             data.storageQuotaBytes is int && data.storageQuotaBytes >= 1048576 &&
+             data.scanCount is int && data.scanCount >= 0 &&
+             data.docCount is int && data.docCount >= 0 &&
+             data.language in ['en', 'hi'] &&
+             data.themeMode in ['system', 'light', 'dark'] &&
+             data.defaultSaveLocation in ['local', 'drive'] &&
+             data.scannerQuality in ['hd', 'standard', 'compact'] &&
+             data.pdfCompression in ['high', 'medium', 'max'] &&
+             data.canScan is bool &&
+             data.canEditOffice is bool &&
+             data.canExportPdf is bool &&
+             data.canUseDrive is bool &&
+             data.lastLoginAt is timestamp && data.lastLoginAt <= request.time &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidUserDocMeta(data, ownerUid) {
+      return data.userId == ownerUid &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
+             data.category in ['PDF', 'WORD', 'EXCEL', 'PPT', 'SCAN', 'IMAGE'] &&
+             data.extension is string && data.extension.size() >= 1 && data.extension.size() <= 12 &&
+             data.sizeBytes is int && data.sizeBytes >= 0 && data.sizeBytes <= 2147483647 &&
+             data.pageCount is int && data.pageCount >= 0 && data.pageCount <= 10000 &&
+             data.folderName is string && data.folderName.size() >= 1 && data.folderName.size() <= 80 &&
+             data.starred is bool &&
+             data.storageLocation in ['local', 'drive'] &&
+             (!('driveFileId' in data) || (data.driveFileId is string && data.driveFileId.size() <= 200)) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAdminGrant(data) {
+      return data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+             data.grantedByUid is string && data.grantedByUid.size() >= 1 && data.grantedByUid.size() <= 128 &&
+             data.active is bool &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidActivityLog(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 200 &&
+             data.action is string && data.action.size() >= 2 && data.action.size() <= 80 &&
+             data.details is string && data.details.size() <= 400 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidLoginHistory(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 200 &&
+             data.eventType in ['REGISTER', 'LOGIN', 'LOGOUT'] &&
+             data.deviceLabel is string && data.deviceLabel.size() >= 1 && data.deviceLabel.size() <= 120 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidAppConfig(data) {
+      return data.defaultQuotaMb is int && data.defaultQuotaMb >= 100 && data.defaultQuotaMb <= 1048576 &&
+             data.driveEnabled is bool &&
+             data.subscriptionsEnabled is bool &&
+             data.maintenanceMode is bool &&
+             data.announcement is string && data.announcement.size() <= 300 &&
+             data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPlan(data) {
+      return data.name is string && data.name.size() >= 2 && data.name.size() <= 60 &&
+             data.storageQuotaMb is int && data.storageQuotaMb >= 100 && data.storageQuotaMb <= 1048576 &&
+             data.priceInr is int && data.priceInr >= 0 && data.priceInr <= 1000000 &&
+             data.features is string && data.features.size() <= 400 &&
+             data.active is bool &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // --- /users/{userId} ---
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isSuperAdmin());
+      allow list: if isSignedIn() && (isSuperAdmin() || resource.data.userId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'email', 'displayName', 'role', 'blocked',
+                         'storageUsedBytes', 'storageQuotaBytes', 'scanCount', 'docCount',
+                         'language', 'themeMode', 'defaultSaveLocation', 'scannerQuality', 'pdfCompression',
+                         'canScan', 'canEditOffice', 'canExportPdf', 'canUseDrive',
+                         'lastLoginAt', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'email', 'displayName', 'photoUrl', 'role', 'blocked',
+                         'storageUsedBytes', 'storageQuotaBytes', 'scanCount', 'docCount',
+                         'language', 'themeMode', 'defaultSaveLocation', 'scannerQuality', 'pdfCompression',
+                         'canScan', 'canEditOffice', 'canExportPdf', 'canUseDrive',
+                         'lastLoginAt', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidUserProfile(incoming()) &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       incoming().blocked == false &&
+                       (
+                         (isVerifiedOwner() && incoming().role == 'OWNER_ADMIN') ||
+                         (!isVerifiedOwner() && hasActiveAdminGrant() && incoming().role == 'SUPER_ADMIN') ||
+                         (!isVerifiedOwner() && incoming().role == 'CLIENT')
+                       );
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Owner Super Admin can manage roles/permissions/block status of non-Owner users
+                         (isVerifiedOwner() && existing().role != 'OWNER_ADMIN' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'role', 'blocked', 'storageQuotaBytes',
+                             'canScan', 'canEditOffice', 'canExportPdf', 'canUseDrive', 'updatedAt'
+                           ])
+                         ) ||
+                         // Verified Owner self-profile update (cannot downgrade own role or block self)
+                         (isVerifiedOwner() && request.auth.uid == userId &&
+                           incoming().role == 'OWNER_ADMIN' &&
+                           incoming().blocked == false &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'displayName', 'photoUrl', 'language', 'themeMode',
+                             'defaultSaveLocation', 'scannerQuality', 'pdfCompression',
+                             'storageUsedBytes', 'scanCount', 'docCount', 'lastLoginAt', 'updatedAt'
+                           ])
+                         ) ||
+                         // Additional Super Admin can block/unblock or adjust permissions of CLIENTs ONLY (cannot touch OWNER_ADMIN or other SUPER_ADMINs or change roles)
+                         (isSuperAdmin() && !isVerifiedOwner() && existing().role == 'CLIENT' &&
+                           incoming().role == 'CLIENT' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'blocked', 'storageQuotaBytes',
+                             'canScan', 'canEditOffice', 'canExportPdf', 'canUseDrive', 'updatedAt'
+                           ])
+                         ) ||
+                         // Self-update for preferences, profile, login timestamp, and own usage stats (NO role/blocked/permissions mutation)
+                         (request.auth.uid == userId &&
+                           incoming().role == existing().role &&
+                           incoming().blocked == existing().blocked &&
+                           incoming().storageQuotaBytes == existing().storageQuotaBytes &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'displayName', 'photoUrl', 'language', 'themeMode',
+                             'defaultSaveLocation', 'scannerQuality', 'pdfCompression',
+                             'storageUsedBytes', 'scanCount', 'docCount', 'lastLoginAt', 'updatedAt'
+                           ])
+                         ) ||
+                         // Self-sync role to SUPER_ADMIN strictly if Owner granted it in admin_grants
+                         (request.auth.uid == userId &&
+                           !isVerifiedOwner() &&
+                           existing().role == 'CLIENT' &&
+                           incoming().role == 'SUPER_ADMIN' &&
+                           hasActiveAdminGrant() &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt'])
+                         )
+                       );
+
+      // Protect Owner Super Admin account from deletion permanently
+      allow delete: if isSignedIn() &&
+                       isValidId(userId) &&
+                       existing().role != 'OWNER_ADMIN' &&
+                       request.auth.uid == userId;
+
+      // --- /users/{userId}/documents/{docId} ---
+      // Strictly private to the owning user; admins cannot browse private documents.
+      match /documents/{docId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(docId) && request.auth.uid == userId;
+        allow list: if isSignedIn() && request.auth.uid == userId;
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(docId) &&
+                         request.auth.uid == userId &&
+                         incoming().keys().hasAll([
+                           'userId', 'title', 'category', 'extension', 'sizeBytes',
+                           'pageCount', 'folderName', 'starred', 'storageLocation',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'title', 'category', 'extension', 'sizeBytes',
+                           'pageCount', 'folderName', 'starred', 'storageLocation',
+                           'driveFileId', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidUserDocMeta(incoming(), userId) &&
+                         isValidTimestamp(incoming().createdAt);
+        allow update: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(docId) &&
+                         request.auth.uid == userId &&
+                         isValidUserDocMeta(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'category', 'extension', 'sizeBytes', 'pageCount',
+                           'folderName', 'starred', 'storageLocation', 'driveFileId', 'updatedAt'
+                         ]);
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(docId) && request.auth.uid == userId;
+      }
+    }
+
+    // --- /admin_grants/{emailKey} ---
+    // Only the verified Owner Super Admin can grant, toggle, or revoke Additional Super Admins.
+    match /admin_grants/{emailKey} {
+      allow get: if isSignedIn() && isValidId(emailKey) && (
+        isVerifiedOwner() ||
+        isSuperAdmin() ||
+        (hasVerifiedEmail() && emailKey == emailKeyOf(request.auth.token.email))
+      );
+      allow list: if isSuperAdmin();
+      allow create: if isVerifiedOwner() &&
+                       isValidId(emailKey) &&
+                       incoming().keys().hasAll(['email', 'grantedByUid', 'active', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['email', 'grantedByUid', 'active', 'createdAt', 'updatedAt']) &&
+                       incoming().grantedByUid == request.auth.uid &&
+                       incoming().email.lower() != 'santosh96086@gmail.com' &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidAdminGrant(incoming());
+      allow update: if isVerifiedOwner() &&
+                       isValidId(emailKey) &&
+                       isValidAdminGrant(incoming()) &&
+                       incoming().email == existing().email &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['active', 'updatedAt']);
+      allow delete: if isVerifiedOwner() && isValidId(emailKey);
+    }
+
+    // --- /activity_logs/{logId} ---
+    match /activity_logs/{logId} {
+      allow get: if isSuperAdmin() && isValidId(logId);
+      allow list: if isSuperAdmin();
+      allow create: if isSignedIn() &&
+                       isValidId(logId) &&
+                       incoming().keys().hasAll(['userId', 'userEmail', 'action', 'details', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'userEmail', 'action', 'details', 'createdAt']) &&
+                       incoming().userId == request.auth.uid &&
+                       isValidActivityLog(incoming());
+      allow update, delete: if false;
+    }
+
+    // --- /login_history/{entryId} ---
+    match /login_history/{entryId} {
+      allow get: if isSignedIn() && isValidId(entryId) && (resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow list: if isSignedIn() && (isSuperAdmin() || resource.data.userId == request.auth.uid);
+      allow create: if isSignedIn() &&
+                       isValidId(entryId) &&
+                       incoming().keys().hasAll(['userId', 'userEmail', 'eventType', 'deviceLabel', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'userEmail', 'eventType', 'deviceLabel', 'createdAt']) &&
+                       incoming().userId == request.auth.uid &&
+                       isValidLoginHistory(incoming());
+      allow update, delete: if false;
+    }
+
+    // --- /app_config/{configId} ---
+    match /app_config/{configId} {
+      allow get: if isSignedIn() && configId == 'global';
+      allow list: if false;
+      allow create: if isSuperAdmin() &&
+                       configId == 'global' &&
+                       incoming().keys().hasAll([
+                         'defaultQuotaMb', 'driveEnabled', 'subscriptionsEnabled',
+                         'maintenanceMode', 'announcement', 'updatedByUid', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'defaultQuotaMb', 'driveEnabled', 'subscriptionsEnabled',
+                         'maintenanceMode', 'announcement', 'updatedByUid', 'updatedAt'
+                       ]) &&
+                       incoming().updatedByUid == request.auth.uid &&
+                       isValidAppConfig(incoming());
+      allow update: if isSuperAdmin() &&
+                       configId == 'global' &&
+                       incoming().updatedByUid == request.auth.uid &&
+                       isValidAppConfig(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'defaultQuotaMb', 'driveEnabled', 'subscriptionsEnabled',
+                         'maintenanceMode', 'announcement', 'updatedByUid', 'updatedAt'
+                       ]);
+      allow delete: if false;
+    }
+
+    // --- /plans/{planId} ---
+    match /plans/{planId} {
+      allow get: if isSignedIn() && isValidId(planId) && (resource.data.active == true || isSuperAdmin());
+      allow list: if isSignedIn() && (resource.data.active == true || isSuperAdmin());
+      allow create: if isSuperAdmin() &&
+                       isValidId(planId) &&
+                       incoming().keys().hasAll(['name', 'storageQuotaMb', 'priceInr', 'features', 'active', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['name', 'storageQuotaMb', 'priceInr', 'features', 'active', 'createdAt', 'updatedAt']) &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidPlan(incoming());
+      allow update: if isSuperAdmin() &&
+                       isValidId(planId) &&
+                       isValidPlan(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'name', 'storageQuotaMb', 'priceInr', 'features', 'active', 'updatedAt'
+                       ]);
+      allow delete: if isSuperAdmin() && isValidId(planId);
+    }
+  }
+}

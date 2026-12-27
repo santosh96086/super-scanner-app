@@ -1,0 +1,6 @@
+{
+  "name": "Super Scanner",
+  "description": "All-in-one PDF reader and editor, document scanner, Office suite, converter, local document manager, Google Drive integration, and role-based admin dashboard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

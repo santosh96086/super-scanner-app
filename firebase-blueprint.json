@@ -1,0 +1,159 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user account, RBAC role, permissions, storage telemetry, and preferences.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID matching document ID." },
+        "email": { "type": "string", "description": "Verified email address." },
+        "displayName": { "type": "string", "description": "Display name." },
+        "photoUrl": { "type": "string", "description": "Optional profile avatar URL." },
+        "role": { "type": "string", "enum": ["OWNER_ADMIN", "SUPER_ADMIN", "CLIENT"] },
+        "blocked": { "type": "boolean", "description": "Whether account is blocked by an admin." },
+        "storageUsedBytes": { "type": "integer", "description": "Tracked document storage usage in bytes." },
+        "storageQuotaBytes": { "type": "integer", "description": "Assigned storage quota in bytes." },
+        "scanCount": { "type": "integer", "description": "Total scans performed." },
+        "docCount": { "type": "integer", "description": "Total documents processed." },
+        "language": { "type": "string", "enum": ["en", "hi"] },
+        "themeMode": { "type": "string", "enum": ["system", "light", "dark"] },
+        "defaultSaveLocation": { "type": "string", "enum": ["local", "drive"] },
+        "scannerQuality": { "type": "string", "enum": ["hd", "standard", "compact"] },
+        "pdfCompression": { "type": "string", "enum": ["high", "medium", "max"] },
+        "canScan": { "type": "boolean" },
+        "canEditOffice": { "type": "boolean" },
+        "canExportPdf": { "type": "boolean" },
+        "canUseDrive": { "type": "boolean" },
+        "lastLoginAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": [
+        "userId", "email", "displayName", "role", "blocked",
+        "storageUsedBytes", "storageQuotaBytes", "scanCount", "docCount",
+        "language", "themeMode", "defaultSaveLocation", "scannerQuality", "pdfCompression",
+        "canScan", "canEditOffice", "canExportPdf", "canUseDrive",
+        "lastLoginAt", "createdAt", "updatedAt"
+      ]
+    },
+    "UserDocumentMeta": {
+      "title": "UserDocumentMeta",
+      "description": "Private metadata record for a user's document synced across devices.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "category": { "type": "string", "enum": ["PDF", "WORD", "EXCEL", "PPT", "SCAN", "IMAGE"] },
+        "extension": { "type": "string" },
+        "sizeBytes": { "type": "integer" },
+        "pageCount": { "type": "integer" },
+        "folderName": { "type": "string" },
+        "starred": { "type": "boolean" },
+        "storageLocation": { "type": "string", "enum": ["local", "drive"] },
+        "driveFileId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "category", "extension", "sizeBytes", "pageCount", "folderName", "starred", "storageLocation", "createdAt", "updatedAt"]
+    },
+    "AdminGrant": {
+      "title": "AdminGrant",
+      "description": "Owner-controlled email allowlist granting Additional Super Admin role on sign-in.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string" },
+        "grantedByUid": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "grantedByUid", "active", "createdAt", "updatedAt"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Immutable application audit event log visible to Super Admins.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "action": { "type": "string" },
+        "details": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userEmail", "action", "details", "createdAt"]
+    },
+    "LoginHistory": {
+      "title": "LoginHistory",
+      "description": "Registration and sign-in history entries.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "eventType": { "type": "string", "enum": ["REGISTER", "LOGIN", "LOGOUT"] },
+        "deviceLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userEmail", "eventType", "deviceLabel", "createdAt"]
+    },
+    "AppConfig": {
+      "title": "AppConfig",
+      "description": "Global app and cloud storage configuration managed by Super Admins.",
+      "type": "object",
+      "properties": {
+        "defaultQuotaMb": { "type": "integer" },
+        "driveEnabled": { "type": "boolean" },
+        "subscriptionsEnabled": { "type": "boolean" },
+        "maintenanceMode": { "type": "boolean" },
+        "announcement": { "type": "string" },
+        "updatedByUid": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["defaultQuotaMb", "driveEnabled", "subscriptionsEnabled", "maintenanceMode", "announcement", "updatedByUid", "updatedAt"]
+    },
+    "SubscriptionPlan": {
+      "title": "SubscriptionPlan",
+      "description": "Subscription plans configured by Super Admins.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "storageQuotaMb": { "type": "integer" },
+        "priceInr": { "type": "integer" },
+        "features": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "storageQuotaMb", "priceInr", "features", "active", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "User profiles, role assignments, permissions, and usage stats."
+    },
+    "/users/{userId}/documents/{docId}": {
+      "schema": { "$ref": "UserDocumentMeta" },
+      "description": "Private user-scoped document metadata synced across devices."
+    },
+    "/admin_grants/{emailKey}": {
+      "schema": { "$ref": "AdminGrant" },
+      "description": "Owner-only allowlist of email addresses promoted to Additional Super Admin."
+    },
+    "/activity_logs/{logId}": {
+      "schema": { "$ref": "ActivityLog" },
+      "description": "Immutable audit log of document, scan, and admin actions."
+    },
+    "/login_history/{entryId}": {
+      "schema": { "$ref": "LoginHistory" },
+      "description": "User registration and sign-in history."
+    },
+    "/app_config/{configId}": {
+      "schema": { "$ref": "AppConfig" },
+      "description": "Global Super Admin configuration document (global)."
+    },
+    "/plans/{planId}": {
+      "schema": { "$ref": "SubscriptionPlan" },
+      "description": "Subscription plan catalog."
+    }
+  }
+}
